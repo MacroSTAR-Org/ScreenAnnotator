@@ -13,3 +13,5 @@ DerivedData/
 # Build outputs
 ScreenAnnotator.app/
 AppIcon.iconset/
+*.zip
+*.dmg

@@ -8,12 +8,26 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 cd "$PROJECT_DIR"
-swift build -c release --disable-sandbox
+
+if [[ "$1" == "--universal" ]]; then
+    echo "Building Universal Binary (arm64 + x86_64)..."
+    swift build -c release --triple arm64-apple-macosx14.0 --disable-sandbox
+    swift build -c release --triple x86_64-apple-macosx14.0 --disable-sandbox
+    mkdir -p "$PROJECT_DIR/.build/universal"
+    lipo -create \
+        "$PROJECT_DIR/.build/arm64-apple-macosx/release/ScreenAnnotator" \
+        "$PROJECT_DIR/.build/x86_64-apple-macosx/release/ScreenAnnotator" \
+        -output "$PROJECT_DIR/.build/universal/ScreenAnnotator"
+    BIN_PATH="$PROJECT_DIR/.build/universal/ScreenAnnotator"
+else
+    swift build -c release --disable-sandbox
+    BIN_PATH="$PROJECT_DIR/.build/release/ScreenAnnotator"
+fi
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-cp "$PROJECT_DIR/.build/release/ScreenAnnotator" "$MACOS_DIR/ScreenAnnotator"
+cp "$BIN_PATH" "$MACOS_DIR/ScreenAnnotator"
 chmod +x "$MACOS_DIR/ScreenAnnotator"
 
 if [ -f "$PROJECT_DIR/AppIcon.icns" ]; then
