@@ -1,0 +1,9 @@
+open -n ScreenAnnotator.app: 0
+PID: 49252 alive after 3 s: true finishedLaunching: true
+On-screen window: 1695 level: 1000 bounds: ["Width": 1162.0, "Y": 942.0, "Height": 46.0, "X": 379.0] alpha: 1.0
+On-screen window: 1693 level: 25 bounds: ["Width": 38.0, "Y": 0.0, "Height": 24.0, "X": 1301.0] alpha: 1.0
+On-screen window: 1694 level: 3 bounds: ["Width": 1920.0, "Y": 0.0, "Height": 1080.0, "X": 0.0] alpha: 1.0
+Toolbar window: 1695 screen capture preflight: true
+Window-only screenshot exit: 0
+NSRunningApplication.terminate(): true
+Exited: true remaining bundle instances: 0

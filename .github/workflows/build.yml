@@ -28,6 +28,9 @@ jobs:
           sw_vers
           swift --version
 
+      - name: Run Swift tests
+        run: swift test
+
       - name: Build Universal Binary (arm64 + x86_64)
         run: |
           chmod +x ./build_app.sh

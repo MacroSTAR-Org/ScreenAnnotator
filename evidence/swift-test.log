@@ -1,0 +1,77 @@
+[0/1] Planning build
+Building for debugging...
+[0/5] Write sources
+[1/5] Write swift-version--1AB21518FC5DEDBE.txt
+[3/5] Emitting module ScreenAnnotatorTests
+[4/5] Compiling ScreenAnnotatorTests ExportTests.swift
+[4/6] Write Objects.LinkFileList
+[5/6] Linking ScreenAnnotatorPackageTests
+Build complete! (3.42s)
+◇ Test run started.
+↳ Testing Library Version: 124.4
+↳ Target Platform: x86_64-apple-macos14.0
+◇ Suite ShapeRecognizerTests started.
+◇ Suite ExportTests started.
+◇ Suite AppStateTests started.
+◇ Suite SoftBrushEngineTests started.
+◇ Suite ShortcutTests started.
+◇ Suite ScreenLayoutTests started.
+◇ Suite PreferencesTests started.
+◇ Suite MathExpressionEvaluatorTests started.
+◇ Test testClosedPolygons() started.
+◇ Test testRDPPreservesCornersAndDropsNoise() started.
+◇ Test testRetinaCompositionExcludesSelectionAndKeepsBackgroundUnderEraser() started.
+◇ Test testMarqueeAndLaserDoNotAlterExport() started.
+◇ Test testLineSnapPreservesLengthAndHonorsThreshold() started.
+◇ Test testOnlyLatestSixtySnapshotsAreKept() started.
+◇ Test testDeleteSelectionAndClearAreReversible() started.
+◇ Test testEllipse() started.
+◇ Test testWidthGesturePreservesNibAndCreatesOneUndoStep() started.
+◇ Test testAddUndoRedoAndBranch() started.
+◇ Test testBlurGesturesUndoIndependently() started.
+◇ Test testTaperingAtBothEnds() started.
+◇ Test testToolKeysAndHelpShareMapping() started.
+◇ Test testWidthStepAndBounds() started.
+◇ Test testAppKitRoutesTypingToEditorAndShortcutsToCanvas() started.
+◇ Test testVelocityNarrowsStrokeUntilSaturation() started.
+◇ Test testOneEuroConvergenceAndReset() started.
+◇ Test testDockAndNegativeScreenCoordinates() started.
+◇ Test testRestoreOnSecondaryAndFallbackAfterDisconnect() started.
+◇ Test testNarrowScreenFitsEntireRow() started.
+◇ Test testRoundTripAndInvalidValues() started.
+◇ Test testPrecedenceAndRightAssociativePower() started.
+◇ Test testInvalidOrUndefinedExpressionsReturnNil() started.
+◇ Test testImplicitProductsAndFunctions() started.
+✔ Test testClosedPolygons() passed after 0.001 seconds.
+✔ Test testRDPPreservesCornersAndDropsNoise() passed after 0.001 seconds.
+✔ Test testEllipse() passed after 0.001 seconds.
+✔ Test testVelocityNarrowsStrokeUntilSaturation() passed after 0.001 seconds.
+✔ Test testLineSnapPreservesLengthAndHonorsThreshold() passed after 0.001 seconds.
+✔ Test testTaperingAtBothEnds() passed after 0.001 seconds.
+✔ Test testDockAndNegativeScreenCoordinates() passed after 0.001 seconds.
+✔ Test testNarrowScreenFitsEntireRow() passed after 0.001 seconds.
+✔ Test testPrecedenceAndRightAssociativePower() passed after 0.001 seconds.
+✔ Test testInvalidOrUndefinedExpressionsReturnNil() passed after 0.001 seconds.
+✔ Test testOneEuroConvergenceAndReset() passed after 0.001 seconds.
+✔ Suite ScreenLayoutTests passed after 0.002 seconds.
+✔ Suite SoftBrushEngineTests passed after 0.002 seconds.
+✔ Test testImplicitProductsAndFunctions() passed after 0.001 seconds.
+✔ Suite ShapeRecognizerTests passed after 0.002 seconds.
+✔ Suite MathExpressionEvaluatorTests passed after 0.002 seconds.
+✔ Test testRetinaCompositionExcludesSelectionAndKeepsBackgroundUnderEraser() passed after 0.245 seconds.
+✔ Test testMarqueeAndLaserDoNotAlterExport() passed after 0.245 seconds.
+✔ Suite ExportTests passed after 0.246 seconds.
+✔ Test testOnlyLatestSixtySnapshotsAreKept() passed after 0.254 seconds.
+✔ Test testDeleteSelectionAndClearAreReversible() passed after 0.254 seconds.
+✔ Test testWidthGesturePreservesNibAndCreatesOneUndoStep() passed after 0.267 seconds.
+✔ Test testAddUndoRedoAndBranch() passed after 0.267 seconds.
+✔ Test testBlurGesturesUndoIndependently() passed after 0.267 seconds.
+✔ Test testToolKeysAndHelpShareMapping() passed after 0.267 seconds.
+✔ Test testWidthStepAndBounds() passed after 0.267 seconds.
+✔ Suite AppStateTests passed after 0.267 seconds.
+✔ Test testAppKitRoutesTypingToEditorAndShortcutsToCanvas() passed after 0.267 seconds.
+✔ Test testRoundTripAndInvalidValues() passed after 0.267 seconds.
+✔ Suite ShortcutTests passed after 0.268 seconds.
+✔ Test testRestoreOnSecondaryAndFallbackAfterDisconnect() passed after 0.267 seconds.
+✔ Suite PreferencesTests passed after 0.268 seconds.
+✔ Test run with 24 tests passed after 0.268 seconds.

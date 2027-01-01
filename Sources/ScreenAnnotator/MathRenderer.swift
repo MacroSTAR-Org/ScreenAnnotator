@@ -218,16 +218,12 @@ final class MathExpressionEvaluator {
         let tokenized = Self.tokenize(expression)
         guard !tokenized.isEmpty else { return nil }
         self.tokens = tokenized
-        // Quick syntax validation at x = 1.0
-        if evaluate(x: 1.0) == nil && evaluate(x: 0.5) == nil {
-            // Might still be valid if domain-restricted, allow if parses
-        }
     }
 
     func evaluate(x: Double) -> Double? {
         var index = 0
         let val = parseExpression(&index, x: x)
-        guard index == tokens.count else { return nil }
+        guard let val, val.isFinite, index == tokens.count else { return nil }
         return val
     }
 
@@ -248,9 +244,8 @@ final class MathExpressionEvaluator {
                     numStr.append(chars[i])
                     i += 1
                 }
-                if let val = Double(numStr) {
-                    raw.append(.number(val))
-                }
+                guard let val = Double(numStr), val.isFinite else { return [] }
+                raw.append(.number(val))
                 continue
             }
             if c.isLetter {
@@ -333,7 +328,8 @@ final class MathExpressionEvaluator {
             if case .op(let c) = tokens[idx], c == "*" || c == "/" {
                 idx += 1
                 guard let rhs = parsePower(&idx, x: x) else { return nil }
-                lhs = (c == "*") ? (lhs * rhs) : (rhs == 0 ? Double.nan : lhs / rhs)
+                guard c != "/" || rhs != 0 else { return nil }
+                lhs = (c == "*") ? (lhs * rhs) : (lhs / rhs)
             } else {
                 break
             }
@@ -387,10 +383,10 @@ final class MathExpressionEvaluator {
             case "sin": return sin(arg)
             case "cos": return cos(arg)
             case "tan": return tan(arg)
-            case "sqrt": return arg >= 0 ? sqrt(arg) : Double.nan
+            case "sqrt": return arg >= 0 ? sqrt(arg) : nil
             case "abs": return abs(arg)
-            case "ln": return arg > 0 ? log(arg) : Double.nan
-            case "log": return arg > 0 ? log10(arg) : Double.nan
+            case "ln": return arg > 0 ? log(arg) : nil
+            case "log": return arg > 0 ? log10(arg) : nil
             case "exp": return exp(arg)
             default: return nil
             }

@@ -115,10 +115,10 @@ struct FloatingToolbarView: View {
                             .frame(width: max(4, min(14, appState.lineWidth)), height: max(4, min(14, appState.lineWidth)))
                     }
                     .frame(width: 16, height: 16)
-                    Slider(value: $appState.lineWidth, in: 2...22)
+                    Slider(value: $appState.lineWidth, in: AppState.widthRange)
                         .frame(width: 58)
                 }
-                .help("笔触粗细: \(Int(appState.lineWidth))pt")
+                .help("笔触粗细: \(Int(appState.lineWidth))pt（[ 减小，] 增大）")
             }
 
             Divider().frame(height: 22)
@@ -219,7 +219,7 @@ struct FloatingToolbarView: View {
             .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isSelected)
         }
         .buttonStyle(.plain)
-        .help(tool.rawValue)
+        .help(tool.help)
     }
 
     private func actionButton(icon: String, help: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
@@ -349,8 +349,6 @@ struct MathDrawerView: View {
 
 struct SelectionInspectorView: View {
     @ObservedObject var appState: AppState
-    @State private var tempWidth: CGFloat = 6.0
-    @State private var tempBlur: CGFloat = 0.88
 
     var body: some View {
         HStack(spacing: 8) {
@@ -375,11 +373,13 @@ struct SelectionInspectorView: View {
                     Image(systemName: "lineweight")
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
-                    Slider(value: $tempWidth, in: 2...22)
-                        .frame(width: 64)
-                        .onChange(of: tempWidth) { _, newVal in
-                            appState.updateSelectedLineWidth(newVal)
-                        }
+                    Slider(value: Binding(
+                        get: { appState.selectedLineWidth ?? appState.lineWidth },
+                        set: { appState.updateSelectedLineWidth($0) }
+                    ), in: AppState.widthRange, onEditingChanged: { editing in
+                        appState.setAdjusting(.width, editing: editing)
+                    })
+                    .frame(width: 64)
                 }
                 .help("调整选中项粗细")
 
@@ -406,11 +406,13 @@ struct SelectionInspectorView: View {
                     Image(systemName: "drop.halffull")
                         .font(.system(size: 11))
                         .foregroundColor(.cyan)
-                    Slider(value: $tempBlur, in: 0.35...1.00)
-                        .frame(width: 68)
-                        .onChange(of: tempBlur) { _, newVal in
-                            appState.updateSelectedBlurIntensity(newVal)
-                        }
+                    Slider(value: Binding(
+                        get: { appState.selectedBlurIntensity ?? appState.blurIntensity },
+                        set: { appState.updateSelectedBlurIntensity($0) }
+                    ), in: 0.35...1.00, onEditingChanged: { editing in
+                        appState.setAdjusting(.blur, editing: editing)
+                    })
+                    .frame(width: 68)
                 }
                 .help("调整选中模糊块强度")
             }

@@ -149,7 +149,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     // MARK: - Keyboard Shortcuts
 
     override func keyDown(with event: NSEvent) {
+        // Field editors (including IME marked text) own all typing and editing shortcuts.
+        if activeTextField != nil || window?.firstResponder is NSTextView || NSApp.keyWindow?.firstResponder is NSTextView {
+            super.keyDown(with: event)
+            return
+        }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if let key = event.charactersIgnoringModifiers,
+           appState.handleToolShortcut(key, modifiers: flags) { return }
         if flags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "z":
@@ -170,10 +177,6 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             }
         }
         if event.keyCode == 53 { // ESC
-            if activeTextField != nil {
-                cancelTextInput()
-                return
-            }
             if !appState.selectedItemIDs.isEmpty {
                 appState.selectedItemIDs.removeAll()
                 appState.selectionBoundingBox = nil
@@ -182,7 +185,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             }
         }
         if event.keyCode == 51 || event.keyCode == 117 { // Backspace / Delete
-            if activeTextField == nil && !appState.selectedItemIDs.isEmpty {
+            if !appState.selectedItemIDs.isEmpty {
                 appState.deleteSelectedItems()
                 return
             }
@@ -475,12 +478,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
         case .mosaic:
             if let rect = currentMosaicRect, rect.width > 8 && rect.height > 8 {
-                let intensity = appState.blurIntensity
-                let radius = 2.0 + intensity * 14.0
-                var item = MosaicItem(rect: rect, blurRadius: radius, blurIntensity: intensity)
-                if appState.isFrozen, let bg = appState.frozenImage {
-                    item.cachedBlurImage = generateGaussianBlur(from: bg, rect: rect, radius: radius)
-                }
+                let item = MosaicItem(rect: rect, blurIntensity: appState.blurIntensity)
                 appState.addItem(.mosaic(item))
             }
             currentMosaicRect = nil
@@ -615,9 +613,6 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
         case .mosaic(var m):
             m.rect = m.rect.offsetBy(dx: dx, dy: dy)
-            if appState.isFrozen, let bg = appState.frozenImage {
-                m.cachedBlurImage = generateGaussianBlur(from: bg, rect: m.rect, radius: m.blurRadius)
-            }
             appState.items[idx] = .mosaic(m)
 
         case .pixelEraser:
@@ -740,6 +735,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         field.removeFromSuperview()
         activeTextField = nil
         pendingTextLocation = nil
+        window?.makeFirstResponder(self)
         if !text.isEmpty {
             let fontSize = max(appState.lineWidth * 3.2, 18)
             appState.addItem(.text(TextItem(position: loc, text: text, color: appState.selectedColor, fontSize: fontSize)))
@@ -750,6 +746,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         activeTextField?.removeFromSuperview()
         activeTextField = nil
         pendingTextLocation = nil
+        window?.makeFirstResponder(self)
     }
 
     func insertMathSymbol(_ symbol: String) {
@@ -1249,14 +1246,18 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func drawBlurItem(_ item: MosaicItem, in context: CGContext) {
-        if appState.isFrozen, let blurredImg = item.cachedBlurImage {
-            context.saveGState()
-            let rounded = CGPath(roundedRect: item.rect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-            context.addPath(rounded)
-            context.clip()
-            blurredImg.draw(in: item.rect)
-            context.restoreGState()
-        }
+        // The committed layer already caches this result. Never put a background in undo history.
+        guard appState.isFrozen, let background = appState.frozenImage,
+              let image = generateGaussianBlur(from: background, rect: item.rect, radius: item.blurRadius) else { return }
+        drawBlurImage(image, in: item.rect, context: context)
+    }
+
+    private func drawBlurImage(_ image: NSImage, in rect: CGRect, context: CGContext) {
+        context.saveGState()
+        context.addPath(CGPath(roundedRect: rect, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        context.clip()
+        image.draw(in: rect)
+        context.restoreGState()
     }
 
     private func drawBlurPreview(_ rect: CGRect, in context: CGContext) {
@@ -1296,12 +1297,37 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         context.restoreGState()
     }
 
-    func renderAnnotationBitmap() -> NSImage? {
-        let rep = bitmapImageRepForCachingDisplay(in: bounds)
-        guard let rep else { return nil }
-        cacheDisplay(in: bounds, to: rep)
-        let image = NSImage(size: bounds.size)
-        image.addRepresentation(rep)
-        return image
+    /// Export committed graphics, never the editing view, subviews or transient previews.
+    func renderCompositeBitmap(background: NSImage, scale: CGFloat) throws -> NSBitmapImageRep {
+        let width = Int((bounds.width * scale).rounded())
+        let height = Int((bounds.height * scale).rounded())
+        guard width > 0, height > 0,
+              let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { throw ExportError.bitmap }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = graphics
+        let context = graphics.cgContext
+        context.scaleBy(x: scale, y: scale)
+        background.draw(in: bounds, from: .zero, operation: .copy, fraction: 1)
+
+        // Keep clear-blend pixel erasers inside the annotation layer, above the screenshot.
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        defer { context.endTransparencyLayer() }
+        MathRenderer.drawOverlay(appState.mathOverlay, in: bounds, context: context)
+        for item in appState.items {
+            if case .mosaic(let mosaic) = item {
+                guard let blur = generateGaussianBlur(from: background, rect: mosaic.rect, radius: mosaic.blurRadius) else {
+                    throw ExportError.blur
+                }
+                drawBlurImage(blur, in: mosaic.rect, context: context)
+            } else {
+                drawItem(item, in: context)
+            }
+        }
+        bitmap.size = bounds.size
+        return bitmap
     }
 }

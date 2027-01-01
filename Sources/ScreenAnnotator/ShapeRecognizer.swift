@@ -162,7 +162,7 @@ enum ShapeRecognizer {
         return maxD
     }
 
-    private static func ramerDouglasPeucker(_ pts: [CGPoint], epsilon: CGFloat) -> [CGPoint] {
+    static func ramerDouglasPeucker(_ pts: [CGPoint], epsilon: CGFloat) -> [CGPoint] {
         guard pts.count >= 3 else { return pts }
         var maxDist: CGFloat = 0
         var index = 0

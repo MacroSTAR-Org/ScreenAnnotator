@@ -16,6 +16,7 @@ final class OverlayWindowController {
     private var canvasView: CanvasView!
 
     private var toolbarPanel: NSPanel!
+    private var toolbarSize = CGSize.zero
     private var mathDrawerPanel: NSPanel!
     private var selectionInspectorPanel: NSPanel!
 
@@ -32,7 +33,8 @@ final class OverlayWindowController {
     }
 
     private func setupWindows() {
-        let screen = NSScreen.main
+        // The first screen owns the menu bar; NSScreen.main follows the key window.
+        let screen = NSScreen.screens.first
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let visibleFrame = screen?.visibleFrame ?? screenFrame
 
@@ -54,6 +56,7 @@ final class OverlayWindowController {
         canvasWindow.contentView = canvasView
         canvasWindow.ignoresMouseEvents = appState.isClickThrough
         canvasWindow.makeKeyAndOrderFront(nil)
+        canvasWindow.makeFirstResponder(canvasView)
 
         // 2. Fixed-position Bottom Floating Toolbar Panel positioned ABOVE the Dock
         let toolbarView = FloatingToolbarView(appState: appState) { [weak self] in
@@ -61,13 +64,16 @@ final class OverlayWindowController {
             self.toolbarPanel.performDrag(with: event)
         }
         let toolbarHost = NSHostingView(rootView: toolbarView)
-        let toolbarSize = toolbarHost.fittingSize
-        let toolbarRect = NSRect(
-            x: visibleFrame.midX - toolbarSize.width / 2,
-            y: visibleFrame.minY + 14,
-            width: toolbarSize.width,
-            height: toolbarSize.height
+        toolbarSize = toolbarHost.fittingSize
+        let toolbarRect = ScreenLayout.restoredToolbarFrame(
+            size: toolbarSize, origin: appState.preferences?.toolbarOrigin,
+            visibleFrames: NSScreen.screens.map(\.visibleFrame), primary: visibleFrame
         )
+        let container = NSView(frame: CGRect(origin: .zero, size: toolbarRect.size))
+        container.autoresizesSubviews = false
+        container.bounds.size = toolbarSize
+        toolbarHost.frame = container.bounds
+        container.addSubview(toolbarHost)
 
         toolbarPanel = NSPanel(
             contentRect: toolbarRect,
@@ -81,7 +87,7 @@ final class OverlayWindowController {
         toolbarPanel.level = .screenSaver
         toolbarPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         toolbarPanel.isMovableByWindowBackground = false
-        toolbarPanel.contentView = toolbarHost
+        toolbarPanel.contentView = container
         toolbarPanel.orderFrontRegardless()
 
         // 3. Separate Math Drawer Panel
@@ -118,16 +124,42 @@ final class OverlayWindowController {
         selectionInspectorPanel.contentView = inspectorHost
     }
 
+    private func updateScreenLayout() {
+        guard let primary = NSScreen.screens.first else { return }
+        canvasWindow.setFrame(primary.frame, display: true)
+        canvasView.invalidateCache()
+        placeToolbar(in: toolbarPanel.screen ?? primary)
+    }
+
+    private func placeToolbar(in screen: NSScreen) {
+        let frame = ScreenLayout.toolbarFrame(size: toolbarSize, origin: toolbarPanel.frame.origin,
+                                              in: screen.visibleFrame)
+        if frame != toolbarPanel.frame { toolbarPanel.setFrame(frame, display: true) }
+        toolbarPanel.contentView?.bounds.size = toolbarSize
+        repositionAccessoryPanels()
+    }
+
     private func observePanelStates() {
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification,
-            object: toolbarPanel,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.repositionAccessoryPanels()
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateScreenLayout() }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSWindow.didMoveNotification, object: toolbarPanel)
+            .sink { [weak self] _ in self?.repositionAccessoryPanels() }
+            .store(in: &cancellables)
+
+        // Persist the settled position, not every frame of a drag or hide/show animation.
+        NotificationCenter.default.publisher(for: NSWindow.didMoveNotification, object: toolbarPanel)
+            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, !self.appState.isHidden,
+                      let screen = self.toolbarPanel.screen ?? NSScreen.screens.first else { return }
+                self.placeToolbar(in: screen)
+                let origin = self.toolbarPanel.frame.origin
+                self.appState.preferences?.set([origin.x, origin.y], for: .toolbarOrigin)
             }
-        }
+            .store(in: &cancellables)
 
         appState.$showMathDrawer
             .receive(on: RunLoop.main)
@@ -362,6 +394,7 @@ final class OverlayWindowController {
             }
             NSApp.deactivate()
         } else {
+            if let screen = toolbarPanel.screen ?? NSScreen.screens.first { placeToolbar(in: screen) }
             let tbTarget = toolbarPanel.frame
             var tbStart = tbTarget
             tbStart.origin.y -= 14
@@ -424,7 +457,8 @@ final class OverlayWindowController {
             return
         }
 
-        if let captured = await captureScreenExcludingSelf() {
+        do {
+            let captured = try await captureScreenExcludingSelf(target: captureTarget())
             appState.frozenImage = captured
             appState.isFrozen = true
             if appState.isHidden {
@@ -434,91 +468,104 @@ final class OverlayWindowController {
                 toggleClickThrough()
             }
             canvasView.invalidateCache()
+        } catch {
+            showFailure("定格截图失败", error: error)
+        }
+    }
+
+    private func showFailure(_ title: String, error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "好")
+        if case ExportError.permissionDenied = error {
+            alert.addButton(withTitle: "打开屏幕录制设置")
+        }
+        alert.window.level = .screenSaver
+        NSApp.activate()
+        if alert.runModal() == .alertSecondButtonReturn,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
         }
     }
 
     private func exportToClipboard() async {
-        guard let image = await renderCompositeImage() else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.writeObjects([image])
+        do {
+            let bitmap = try await renderCompositeImage()
+            let image = NSImage(size: bitmap.size)
+            image.addRepresentation(bitmap)
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            guard pasteboard.writeObjects([image]) else { throw ExportError.clipboard }
+        } catch {
+            showFailure("复制图片失败", error: error)
+        }
     }
 
     private func saveToFile() async {
-        guard let image = await renderCompositeImage() else { return }
-
-        let wasClickThrough = appState.isClickThrough
-        if wasClickThrough {
-            canvasWindow.ignoresMouseEvents = false
-        }
-
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "ScreenAnnotation_\(Int(Date().timeIntervalSince1970)).png"
-        panel.level = .screenSaver
-
-        let response = await panel.begin()
-        if response == .OK, let url = panel.url {
-            if let tiff = image.tiffRepresentation,
-               let rep = NSBitmapImageRep(data: tiff),
-               let pngData = rep.representation(using: .png, properties: [:]) {
-                try? pngData.write(to: url)
-            }
-        }
-
-        if wasClickThrough {
-            canvasWindow.ignoresMouseEvents = true
+        do {
+            let bitmap = try await renderCompositeImage()
+            guard let png = bitmap.representation(using: .png, properties: [:]) else { throw ExportError.png }
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.png]
+            panel.nameFieldStringValue = "ScreenAnnotation_\(Int(Date().timeIntervalSince1970)).png"
+            panel.level = .screenSaver
+            NSApp.activate()
+            guard await panel.begin() == .OK else { return }
+            guard let url = panel.url else { throw ExportError.destination }
+            try png.write(to: url, options: .atomic)
+        } catch {
+            showFailure("保存 PNG 失败", error: error)
         }
     }
 
-    private func renderCompositeImage() async -> NSImage? {
-        let size = canvasView.bounds.size
-        let annotationOverlay = canvasView.renderAnnotationBitmap()
+    private func captureTarget() throws -> CaptureTarget {
+        guard let target = CaptureTarget(screen: canvasWindow.screen) else { throw ExportError.screenUnavailable }
+        return target
+    }
 
-        let background: NSImage?
-        if appState.isFrozen, let frozen = appState.frozenImage {
+    private func renderCompositeImage() async throws -> NSBitmapImageRep {
+        let target = try captureTarget()
+        let background: NSImage
+        if appState.isFrozen {
+            guard let frozen = appState.frozenImage else { throw ExportError.bitmap }
             background = frozen
         } else {
-            background = await captureScreenExcludingSelf()
+            background = try await captureScreenExcludingSelf(target: target)
         }
-
-        let result = NSImage(size: size)
-        result.lockFocus()
-        background?.draw(in: NSRect(origin: .zero, size: size))
-        annotationOverlay?.draw(in: NSRect(origin: .zero, size: size))
-        result.unlockFocus()
-        return result
+        guard canvasView.bounds.size == target.size else { throw ExportError.screenChanged }
+        return try canvasView.renderCompositeBitmap(background: background, scale: target.scale)
     }
 
-    private func captureScreenExcludingSelf() async -> NSImage? {
+    private func captureScreenExcludingSelf(target: CaptureTarget) async throws -> NSImage {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let display = content.displays.first else { return nil }
-
-            let selfPID = ProcessInfo.processInfo.processIdentifier
-            let excludedWindows = content.windows.filter { $0.owningApplication?.processID == selfPID }
-            let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
-
-            let config = SCStreamConfiguration()
-            let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-            config.width = Int(CGFloat(display.width) * scale)
-            config.height = Int(CGFloat(display.height) * scale)
-            config.showsCursor = false
-
-            let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            return NSImage(cgImage: cgImage, size: NSScreen.main?.frame.size ?? NSSize(width: display.width, height: display.height))
-        } catch {
-            let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("sa_cap_\(UUID().uuidString).png")
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            proc.arguments = ["-x", "-t", "png", tmpURL.path]
-            try? proc.run()
-            proc.waitUntilExit()
-            defer { try? FileManager.default.removeItem(at: tmpURL) }
-            if proc.terminationStatus == 0, let img = NSImage(contentsOf: tmpURL) {
-                return img
+            guard let display = content.displays.first(where: { $0.displayID == target.displayID }) else {
+                throw ExportError.screenUnavailable
             }
-            return nil
+            let pid = ProcessInfo.processInfo.processIdentifier
+            let excluded = content.windows.filter { $0.owningApplication?.processID == pid }
+            let filter = SCContentFilter(display: display, excludingWindows: excluded)
+            let config = SCStreamConfiguration()
+            config.width = target.pixelWidth
+            config.height = target.pixelHeight
+            config.showsCursor = false
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            guard CaptureTarget(screen: canvasWindow.screen) == target,
+                  image.width == target.pixelWidth, image.height == target.pixelHeight else {
+                throw ExportError.screenChanged
+            }
+            return NSImage(cgImage: image, size: target.size)
+        } catch let error as ExportError {
+            throw error
+        } catch {
+            let failure = error as NSError
+            if !CGPreflightScreenCaptureAccess() ||
+                (failure.domain == SCStreamErrorDomain && failure.code == SCStreamError.Code.userDeclined.rawValue) {
+                throw ExportError.permissionDenied(failure.localizedDescription)
+            }
+            throw ExportError.capture(failure.localizedDescription)
         }
     }
 }

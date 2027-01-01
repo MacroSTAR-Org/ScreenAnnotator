@@ -4,6 +4,14 @@
 
 ---
 
+## v1.1 更新日志：可靠与多屏
+
+- 更换主屏、调整分辨率或移动 Dock 后，画布跟随主屏，底栏回到可见区域。定格与导出按画布所在显示器截图。
+- PNG 与剪贴板按屏幕像素分辨率合成，不含选区、框选框或激光拖尾。导出失败会显示原因；缺少录屏权限时可直接前往系统设置。
+- 重新启动后恢复工具、颜色、笔宽、虚实线、停顿规整、角度吸附、格点磁吸、数学底图和工具栏位置。
+- 调整选中笔画的宽度时保留笔锋比例；一次拖动笔宽或模糊度滑杆可一次撤销。新增画布单键快捷键，详见下表。
+- 新增 SwiftPM 测试目标，CI 在打包前运行 `swift test`。完整 Xcode 使用 XCTest；仅有 Command Line Tools 时使用工具链内置的 Swift Testing 执行相同测试。
+
 ## 核心特性
 
 ### 1. 实时透明桌面批注 & 轻量底栏
@@ -34,11 +42,19 @@
 
 ## 快捷键一览
 
+工具单键仅在批注画布获得键盘焦点时生效。输入文字或编辑数学表达式时，不会触发工具切换或更改笔宽。
+
 | 快捷键 | 功能 |
 | :--- | :--- |
 | `⌥A` (`Option + A`) | 全局一键显示 / 隐藏批注画面与底栏 |
 | `⌥C` (`Option + C`) | 清空当前画布 |
 | `⌥S` (`Option + S`) | 切换定格截图批注模式 |
+| `V` | 选择 |
+| `B` / `P` / `H` / `L` | 软笔 / 钢笔 / 荧光笔 / 激光笔 |
+| `A` / `R` / `O` | 箭头 / 矩形 / 椭圆 |
+| `T` | 文字 |
+| `E` / `Shift+E` | 线擦 / 像素擦 |
+| `[` / `]` | 减小 / 增大画笔宽度，每次 1 pt（2–22 pt） |
 | `⌘Z` / `⌘⇧Z` | 撤销 / 重做 |
 | `⌘C` | 复制批注画面到剪贴板 |
 | `⌘S` | 保存批注画面为 PNG 图片 |
@@ -57,6 +73,7 @@
 ```zsh
 git clone <your-repo-url>
 cd ScreenAnnotator
+swift test
 ./build_app.sh
 ```
 
@@ -85,9 +102,13 @@ ScreenAnnotator/
 ├── generate_icon.swift                 # 原生应用图标生成脚本
 ├── AppIcon.icns                        # 应用图标资源
 ├── LICENSE                             # MIT 开源协议
+├── Tests/ScreenAnnotatorTests/         # 逻辑、事件与位图回归测试
 └── Sources/ScreenAnnotator/
     ├── main.swift                      # AppDelegate 与顶部菜单栏入口
     ├── Models.swift                    # 数据模型与 AppState 状态管理
+    ├── Preferences.swift               # 设置存储与校验
+    ├── ScreenLayout.swift              # 显示器参数和底栏布局
+    ├── ExportError.swift               # 导出错误说明
     ├── SoftBrushEngine.swift           # One-Euro 滤波、Catmull-Rom 样条与软笔笔锋引擎
     ├── ShapeRecognizer.swift           # Hold-to-Snap 几何识别与曲线平滑算法
     ├── MathRenderer.swift              # 数学网格/坐标系渲染与函数表达式解析器

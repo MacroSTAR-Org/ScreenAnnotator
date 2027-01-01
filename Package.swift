@@ -20,6 +20,7 @@ let package = Package(
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("ScreenCaptureKit")
             ]
-        )
+        ),
+        .testTarget(name: "ScreenAnnotatorTests", dependencies: ["ScreenAnnotator"])
     ]
 )

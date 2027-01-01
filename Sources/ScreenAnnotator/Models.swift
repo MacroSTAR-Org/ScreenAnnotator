@@ -18,6 +18,25 @@ enum ToolKind: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var shortcut: String? {
+        switch self {
+        case .pointer: "V"
+        case .softBrush: "B"
+        case .pen: "P"
+        case .highlighter: "H"
+        case .laser: "L"
+        case .arrow: "A"
+        case .rectangle: "R"
+        case .ellipse: "O"
+        case .text: "T"
+        case .strokeEraser: "E"
+        case .pixelEraser: "Shift+E"
+        case .line, .mosaic: nil
+        }
+    }
+
+    var help: String { shortcut.map { "\(rawValue) (\($0))" } ?? rawValue }
+
     var systemImage: String {
         switch self {
         case .pointer: return "cursorarrow"
@@ -122,9 +141,8 @@ struct FunctionItem: Identifiable {
 struct MosaicItem: Identifiable {
     let id = UUID()
     var rect: CGRect
-    var blurRadius: CGFloat = 8.0
     var blurIntensity: CGFloat = 0.65
-    var cachedBlurImage: NSImage? = nil
+    var blurRadius: CGFloat { 2 + blurIntensity * 14 }
 }
 
 struct PixelEraserItem: Identifiable {
@@ -155,13 +173,40 @@ enum AnnotationItem: Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var activeTool: ToolKind = .softBrush
-    @Published var selectedColor: NSColor = NSColor(srgbRed: 0.96, green: 0.26, blue: 0.21, alpha: 1.0)
-    @Published var lineWidth: CGFloat = 6.0
-    @Published var blurIntensity: CGFloat = 0.88 // Adjustable 0.35 ... 1.00 with .hudWindow material
-    @Published var isDashed: Bool = false
+    static let widthRange: ClosedRange<CGFloat> = 2...22
+    private(set) var preferences: Preferences?
 
-    @Published var selectedItemIDs: Set<UUID> = []
+    init(defaults: UserDefaults? = .standard) {
+        guard let defaults else { return }
+        let saved = Preferences(defaults: defaults)
+        if let raw = saved.string(.activeTool), let tool = ToolKind(rawValue: raw) { activeTool = tool }
+        if let color = saved.color { selectedColor = color }
+        if let width = saved.lineWidth, Self.widthRange.contains(width) { lineWidth = width }
+        if let value = saved.bool(.isDashed) { isDashed = value }
+        if let value = saved.bool(.holdToSnapEnabled) { holdToSnapEnabled = value }
+        if let value = saved.bool(.angleSnapEnabled) { angleSnapEnabled = value }
+        if let value = saved.bool(.snapToGrid) { snapToGrid = value }
+        if let raw = saved.string(.mathOverlay), let mode = MathOverlayMode(rawValue: raw) { mathOverlay = mode }
+        preferences = saved
+    }
+
+    @Published var activeTool: ToolKind = .softBrush {
+        didSet { preferences?.set(activeTool.rawValue, for: .activeTool) }
+    }
+    @Published var selectedColor: NSColor = NSColor(srgbRed: 0.96, green: 0.26, blue: 0.21, alpha: 1.0) {
+        didSet { preferences?.saveColor(selectedColor) }
+    }
+    @Published var lineWidth: CGFloat = 6.0 {
+        didSet { preferences?.set(lineWidth, for: .lineWidth) }
+    }
+    @Published var blurIntensity: CGFloat = 0.88 // Adjustable 0.35 ... 1.00 with .hudWindow material
+    @Published var isDashed: Bool = false {
+        didSet { preferences?.set(isDashed, for: .isDashed) }
+    }
+
+    @Published var selectedItemIDs: Set<UUID> = [] {
+        didSet { if selectedItemIDs != oldValue { activeAdjustment = nil } }
+    }
     @Published var selectionBoundingBox: CGRect? = nil
 
     @Published var isHidden: Bool = false       // Option+A: hide/show both annotations & toolbar
@@ -169,10 +214,18 @@ final class AppState: ObservableObject {
     @Published var isFrozen: Bool = false
     @Published var frozenImage: NSImage? = nil
 
-    @Published var holdToSnapEnabled: Bool = true
-    @Published var angleSnapEnabled: Bool = true
-    @Published var snapToGrid: Bool = false
-    @Published var mathOverlay: MathOverlayMode = .none
+    @Published var holdToSnapEnabled: Bool = true {
+        didSet { preferences?.set(holdToSnapEnabled, for: .holdToSnapEnabled) }
+    }
+    @Published var angleSnapEnabled: Bool = true {
+        didSet { preferences?.set(angleSnapEnabled, for: .angleSnapEnabled) }
+    }
+    @Published var snapToGrid: Bool = false {
+        didSet { preferences?.set(snapToGrid, for: .snapToGrid) }
+    }
+    @Published var mathOverlay: MathOverlayMode = .none {
+        didSet { preferences?.set(mathOverlay.rawValue, for: .mathOverlay) }
+    }
     @Published var showMathDrawer: Bool = false
     @Published var functionExpression: String = "sin(x)"
 
@@ -219,7 +272,34 @@ final class AppState: ObservableObject {
         }
     }
 
+    func handleToolShortcut(_ key: String, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard modifiers.isDisjoint(with: [.command, .option, .control, .function]) else { return false }
+        let shortcut = (modifiers.contains(.shift) ? "Shift+" : "") + key.uppercased()
+        if let tool = ToolKind.allCases.first(where: { $0.shortcut == shortcut }) {
+            selectTool(tool)
+            return true
+        }
+        guard shortcut == "[" || shortcut == "]" else { return false }
+        let adjusted = lineWidth + (shortcut == "[" ? -1 : 1)
+        lineWidth = min(Self.widthRange.upperBound, max(Self.widthRange.lowerBound, adjusted))
+        return true
+    }
+
+    enum Adjustment { case width, blur }
+    private var activeAdjustment: Adjustment?
+
+    func setAdjusting(_ kind: Adjustment, editing: Bool) {
+        guard editing else {
+            activeAdjustment = nil
+            return
+        }
+        guard activeAdjustment != kind, kind == .width ? selectedHasStrokeOrShape : selectedHasBlur else { return }
+        pushUndoSnapshot()
+        activeAdjustment = kind
+    }
+
     func pushUndoSnapshot() {
+        activeAdjustment = nil
         undoStack.append(items)
         if undoStack.count > 60 {
             undoStack.removeFirst()
@@ -234,6 +314,7 @@ final class AppState: ObservableObject {
     }
 
     func undo() {
+        activeAdjustment = nil
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(items)
         items = previous
@@ -241,6 +322,7 @@ final class AppState: ObservableObject {
     }
 
     func redo() {
+        activeAdjustment = nil
         guard let next = redoStack.popLast() else { return }
         undoStack.append(items)
         items = next
@@ -256,22 +338,28 @@ final class AppState: ObservableObject {
         onCanvasCacheInvalidated?()
     }
 
-    var selectedHasBlur: Bool {
-        items.contains { item in
-            if case .mosaic = item, selectedItemIDs.contains(item.id) { return true }
-            return false
+    var selectedBlurIntensity: CGFloat? {
+        for item in items where selectedItemIDs.contains(item.id) {
+            if case .mosaic(let mosaic) = item { return mosaic.blurIntensity }
         }
+        return nil
     }
 
-    var selectedHasStrokeOrShape: Bool {
-        items.contains { item in
-            guard selectedItemIDs.contains(item.id) else { return false }
+    var selectedLineWidth: CGFloat? {
+        for item in items where selectedItemIDs.contains(item.id) {
             switch item {
-            case .stroke, .shape, .text, .functionCurve: return true
-            default: return false
+            case .stroke(let stroke): return stroke.baseWidth
+            case .shape(let shape): return shape.lineWidth
+            case .text(let text): return text.fontSize / 3.2
+            case .functionCurve(let curve): return curve.lineWidth / 0.65
+            default: continue
             }
         }
+        return nil
     }
+
+    var selectedHasBlur: Bool { selectedBlurIntensity != nil }
+    var selectedHasStrokeOrShape: Bool { selectedLineWidth != nil }
 
     func updateSelectedColor(_ color: NSColor) {
         guard !selectedItemIDs.isEmpty else { return }
@@ -289,14 +377,14 @@ final class AppState: ObservableObject {
     }
 
     func updateSelectedLineWidth(_ width: CGFloat) {
-        guard !selectedItemIDs.isEmpty else { return }
+        guard Self.widthRange.contains(width), selectedHasStrokeOrShape else { return }
+        if activeAdjustment != .width { pushUndoSnapshot() }
         for i in 0..<items.count where selectedItemIDs.contains(items[i].id) {
             switch items[i] {
             case .stroke(var s):
+                let ratio = s.baseWidth > 0 ? width / s.baseWidth : 1
+                for j in s.points.indices { s.points[j].width *= ratio }
                 s.baseWidth = width
-                for j in 0..<s.points.count {
-                    s.points[j].width = width * (s.points[j].width / max(s.baseWidth, 1))
-                }
                 s.cachedPath = nil
                 items[i] = .stroke(s)
             case .shape(var sh):
@@ -315,11 +403,11 @@ final class AppState: ObservableObject {
     }
 
     func updateSelectedBlurIntensity(_ intensity: CGFloat) {
-        guard !selectedItemIDs.isEmpty else { return }
+        guard (0.35...1).contains(intensity), selectedHasBlur else { return }
+        if activeAdjustment != .blur { pushUndoSnapshot() }
         for i in 0..<items.count where selectedItemIDs.contains(items[i].id) {
             if case .mosaic(var m) = items[i] {
                 m.blurIntensity = intensity
-                m.blurRadius = 2.0 + intensity * 16.0
                 items[i] = .mosaic(m)
             }
         }
